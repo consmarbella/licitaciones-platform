@@ -1,0 +1,16 @@
+.env*
+.venv/
+__pycache__/
+*.py[cod]
+*.sqlite*
+resultados/
+*.pdf
+*.doc*
+*.xls*
+*.zip
+*.log
+*.har
+*.png
+*.csv
+*.jsonl
+*.json
