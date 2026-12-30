@@ -1,0 +1,56 @@
+name: Verificación en vivo de Compra Ágil
+on:
+  push:
+    branches: [compra-agil-playwright]
+    paths: ['.github/workflows/compras-en-vivo.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /compra-agil/
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Preparar navegador
+        working-directory: compra-agil
+        run: |
+          python -m pip install -q -r requirements.txt
+          python -m playwright install chromium --only-shell
+      - name: Consultar compras publicadas, descargar fichas y buscar productos
+        working-directory: compra-agil
+        run: |
+          python -u radar.py --max 70 > "$RUNNER_TEMP/radar.log" 2>&1 &
+          pid=$!
+          while kill -0 "$pid" 2>/dev/null; do
+            grep -E '^(adquisici[oó]n [0-9]|Únicos en esta consulta)' "$RUNNER_TEMP/radar.log" | tail -1 || true
+            if [ -d resultados ]; then
+              echo "Descargas registradas $(grep -h -c '"etapa": "anexo"' resultados/*/ruta.jsonl || true)"
+            fi
+            sleep 20
+          done
+          wait "$pid"
+      - name: Mostrar solo métricas y códigos públicos
+        if: always()
+        working-directory: compra-agil
+        run: |
+          python - <<'PY'
+          import pathlib,json
+          for p in pathlib.Path('resultados').glob('*/resumen.json'):
+              datos=json.loads(p.read_text())
+              errores=datos.pop('errores',[])
+              print(datos)
+              print('Errores de cobertura:',len(errores))
+              for e in errores:
+                  print(e.splitlines()[0][:130])
+              for c,v in json.loads((p.parent/'control.json').read_text())['compras'].items():
+                  print(c, 'archivos',len(v.get('archivos',[])),'lineas',len(v.get('lineas',[])), 'paginas',sum(len(l.get('ofertas',[])) for l in v.get('lineas',[])))
+          PY
