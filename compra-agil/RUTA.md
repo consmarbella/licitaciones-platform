@@ -2,7 +2,7 @@
 
 ## 1. Obtener el listado del día
 
-En [Compra Ágil](https://buscador.mercadopublico.cl/compra-agil) elegir Publicada, Metropolitana, fecha de publicación de los últimos 30 días y rango comercial. Repetir con adquisición y adquisicion. El buscador trata las dos grafías de forma diferente. En Playwright, `radar.url` genera la URL observada con region=13, status=2 y page_number. `radar.buscar` espera tarjetas que indiquen recepción de cotizaciones. Un texto que conserva el total mientras las tarjetas están vacías no demuestra carga correcta.
+En [Compra Ágil](https://buscador.mercadopublico.cl/compra-agil) elegir Publicada, Metropolitana, fecha de publicación de los últimos 30 días sin mínimo de presupuesto. Aplicar el tope de $7.000.000 localmente, salvo que se use Todos_los_montos.cmd. Repetir con adquisición y adquisicion. El buscador trata las dos grafías de forma diferente. En Playwright, `radar.url` genera la URL observada con region=13, status=2 y page_number. `radar.buscar` espera tarjetas que indiquen recepción de cotizaciones. Un texto que conserva el total mientras las tarjetas están vacías no demuestra carga correcta.
 
 * Comparar el campo de región y el total declarado contra los códigos leídos de cada consulta. Si falla una página, reintentar una vez y registrar el faltante.
 * Unir ambas consultas por el código completo. El filtro de título es opcional porque la descripción también puede contener la palabra. Revisar esos casos.

@@ -10,21 +10,41 @@ def ahora(): return datetime.now(TZ)
 TODOS=False
 def url(k,p):
     hoy=ahora().date()
-    return 'https://buscador.mercadopublico.cl/compra-agil?'+urlencode(dict(**({} if TODOS else dict(max_budget=7000000,min_budget=1000000)),date_from=hoy-timedelta(days=30),date_to=hoy,keywords=k,order_by='recent',page_number=p,region=13,status=2))
+    return 'https://buscador.mercadopublico.cl/compra-agil?'+urlencode(dict(date_from=hoy-timedelta(days=30),date_to=hoy,keywords=k,order_by='recent',page_number=p,region=13,status=2))
+def en_rango(presupuesto):
+    # El listado no lleva mínimo remoto para conservar ceros y presupuestos omitidos.
+    return presupuesto is None or (presupuesto>=0 and (TODOS or presupuesto<=7000000))
+
 def extraer(texto):
     for bloque in texto.split('Publicada recibiendo cotizaciones')[1:]:
-        m=re.search(r'([0-9]+-[0-9]+-COT[0-9]+)\s+(.+?)\s+Publicada el.*?Finaliza el\s+(\d+/\d+/\d{4})\s+(\d+:\d+)\s+Presupuesto estimado\s*\$\s*([\d.]+)\s+([^\n]+)',bloque,re.S)
+        m=re.search(r'([0-9]+-[0-9]+-COT[0-9]+)\s+(.+?)\s+Publicada el.*?Finaliza el\s+(\d+/\d+/\d{4})\s+(\d+:\d+)(.*)',bloque,re.S)
         if not m: continue
-        c,n,d,h,b,o=m.groups()
-        yield c,' '.join(n.split()),o.strip(),datetime.strptime(d+' '+h,'%d/%m/%Y %H:%M').replace(tzinfo=TZ),int(b.replace('.',''))
+        c,n,d,h,resto=m.groups()
+        lineas=[x.strip() for x in resto.splitlines() if x.strip()]
+        presupuesto=None
+        if lineas and re.match(r'Presupuesto(?: estimado| disponible)?\b',lineas[0],re.I):
+            mismo=re.sub(r'^Presupuesto(?: estimado| disponible)?\s*:?\s*','',lineas.pop(0),flags=re.I)
+            if mismo:lineas.insert(0,mismo)
+        if lineas and lineas[0]=='$' and len(lineas)>1:
+            lineas.pop(0)
+        if lineas:
+            monto=re.fullmatch(r'(?:CLP\s*)?\$?\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,00)?(?:\s*CLP)?',lineas[0],re.I)
+            if monto:
+                presupuesto=int(monto[1].replace('.',''))
+                lineas.pop(0)
+            elif re.search(r'^(?:sin |no |por |reservad|confidencial|-|\$|N/A)',lineas[0],re.I):
+                lineas.pop(0)
+        o=lineas[0] if lineas else 'Por verificar'
+        yield c,' '.join(n.split()),o,datetime.strptime(d+' '+h,'%d/%m/%Y %H:%M').replace(tzinfo=TZ),presupuesto
 def guardar(path,rows):
     with open(path,'w',encoding='utf-8-sig',newline='') as fp:
         out=csv.writer(fp,delimiter=';')
         out.writerow(['Código','Adquisición','Organismo','Cierre Santiago','Presupuesto CLP','Oferta 98% CLP','Tope costo total con IVA y despacho para 20% CLP','Ficha oficial','Revisión'])
         for c,n,o,d,b in sorted(rows,key=lambda r:r[3]):
-            oferta=b*98//100
+            oferta=b*98//100 if b else None
             nota='Revisar posible servicio o fabricación' if re.search('instalaci|servicio|confecci|arriendo|montaje',n,re.I) else 'Pendiente revisar anexos, stock y flete'
-            out.writerow([c,*[("'" if v.startswith(('=','+','-','@')) else '')+v for v in (n,o)],d.strftime('%Y-%m-%d %H:%M'),b,oferta,oferta*80//100,'https://buscador.mercadopublico.cl/ficha?code='+c,nota])
+            if not b: nota=("Presupuesto sin informar" if b is None else "Presupuesto explícito de $0")+" · Sin cálculo de oferta"
+            out.writerow([c,*[("'" if v.startswith(('=','+','-','@')) else '')+v for v in (n,o)],d.strftime('%Y-%m-%d %H:%M'),b,oferta,oferta*80//100 if oferta else None,'https://buscador.mercadopublico.cl/ficha?code='+c,nota])
 import json, hashlib, html, traceback, shutil, zipfile, os
 from ruta import paso,resumen
 from playwright.sync_api import sync_playwright
@@ -188,7 +208,8 @@ def salida(folder,filas,informe,errores):
     for c,n,o,d,b in filas:
         v=informe.get(c,{}); docs=v.get('archivos',[])
         estado='VENCIDA' if d<=ahora() else ('PENDIENTE' if not v else ('INCOMPLETA' if v.get('alertas') or not docs or any(a['alertas'] for a in docs) else 'LECTURA PENDIENTE DE REVISIÓN'))
-        htmls.append(f'<article><small><a href="{FICHA+c}">{c}</a> · {d:%d/%m/%Y %H:%M} · {esc(o)}</small><h2>{esc(n)}</h2>Presupuesto $ {b:,} · <b>{estado}</b> · {len(docs)} archivos')
+        importe='sin informar' if b is None else '$ '+format(b,',').replace(',','.')
+        htmls.append(f'<article><small><a href="{FICHA+c}">{c}</a> · {d:%d/%m/%Y %H:%M} · {esc(o)}</small><h2>{esc(n)}</h2>Presupuesto {importe} · <b>{estado}</b> · {len(docs)} archivos')
         if (folder/c/'ficha.txt').exists():htmls.append(f' · <a href="{c}/ficha.txt">Ficha capturada</a>')
         for a in v.get('alertas',[]):htmls.append('<br><b>'+esc(a)+'</b>')
         for a in docs:
@@ -229,7 +250,7 @@ def ejecutar():
             datos=buscar(page,folder,errores)
             paso(folder,'listado',unicos=len(datos),errores=list(errores))
             guardar(folder/'listado.csv',datos.values())
-            filas=[r for r in datos.values() if COD.fullmatch(r[0]) and (not args.solo_titulo or FILTRO.search(r[1])) and (TODOS or 1000000<=r[4]<=7000000) and r[3]>ahora()]
+            filas=[r for r in datos.values() if COD.fullmatch(r[0]) and (not args.solo_titulo or FILTRO.search(r[1])) and en_rango(r[4]) and r[3]>ahora()]
             filas.sort(key=lambda r:(bool(RIESGO.search(r[1])),r[3],r[0]))
             guardar(folder/'activas_al_inicio.csv',filas)
             if args.codigos:
@@ -251,6 +272,7 @@ def ejecutar():
                         except Exception:pass
                     finally:p.close()
                     item=informe[c]
+                    if not monto:item.setdefault('alertas',[]).append('Monto sin informar' if monto is None else 'Presupuesto de $0, verificar antes de ofertar')
                     if not FILTRO.search(n):item.setdefault('alertas',[]).append('Coincidencia del buscador fuera del título. Revisar adquisición')
                     if RIESGO.search(n):item.setdefault('alertas',[]).append('Revisar si incluye servicios o mano de obra')
                     if item.get('archivos'):

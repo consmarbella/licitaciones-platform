@@ -9,7 +9,7 @@ permissions:
 jobs:
   portal:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,7 +28,7 @@ jobs:
       - name: Consultar compras publicadas, descargar fichas y buscar productos
         working-directory: compra-agil
         run: |
-          python -u radar.py --max 70 > "$RUNNER_TEMP/radar.log" 2>&1 &
+          python -u radar.py > "$RUNNER_TEMP/radar.log" 2>&1 &
           pid=$!
           while kill -0 "$pid" 2>/dev/null; do
             grep -E '^(adquisici[oó]n [0-9]|Únicos en esta consulta)' "$RUNNER_TEMP/radar.log" | tail -1 || true

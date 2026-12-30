@@ -9,8 +9,8 @@ Descarga la rama y abre la carpeta `compra-agil`. Se requiere Python 3.11 o post
 | Lanzador | Alcance |
 |---|---|
 | `Prueba_3.cmd` | Tres códigos, navegador visible |
-| `Buscar.cmd` | Todos los resultados vigentes de la RM por ambas grafías entre $1 y $7 millones CLP |
-| `Todos_los_montos.cmd` | Omite el filtro de presupuesto, requiere tarjeta con monto legible |
+| `Buscar.cmd` | Todos los resultados vigentes de la RM por ambas grafías desde $0 hasta $7.000.000 CLP, incluidos los pendientes de monto |
+| `Todos_los_montos.cmd` | Sin mínimo ni máximo. Incluye pendientes de monto |
 
 Con el entorno instalado se puede limitar el lote a 70, sin cambiar el valor predeterminado que recorre todas las páginas.
 
@@ -19,6 +19,8 @@ Buscar.cmd --max 70 --visible
 Buscar.cmd --solo-anexos
 Buscar.cmd --solo-titulo
 ```
+
+El filtro de presupuesto se aplica después de leer el listado completo. Un cero explícito se conserva como $0 y un importe ausente se deja en blanco. En ambos casos se descargan los anexos sin calcular una oferta sobre ese importe.
 
 Cada ejecución crea una carpeta distinta en `resultados`. Abre `revision.html` para consultar la evidencia. El archivo `ruta.jsonl` registra páginas, códigos, archivos, huellas y búsquedas. `resumen.json` contiene los totales de esa ejecución. Si el proceso se interrumpe, revisa el último evento antes de usar su informe.
 
