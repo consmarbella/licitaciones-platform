@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
-import fitz
+import pymupdf as fitz
 from radar import ficha, ahora, buscar, salida
 from proveedores import Motor, evaluar
 from lineas import extraer_lineas, consulta, tabla
@@ -74,6 +74,32 @@ class Ruta(unittest.TestCase):
             self.assertEqual(s['lineas_con_subtotal_preliminar'],20)
             self.assertEqual(s['consultas_distintas'],1)
             self.assertEqual(len(list(folder.glob('*/anexo_01.pdf'))),70)
+
+    def test_listado_partido(self):
+        from radar import leer_listado,url
+        p=MagicMock()
+        p.url=url("adquisicion",1)
+        p.locator.return_value.inner_text.return_value=(
+            "Existen 17 resultados para tu búsqueda adquisicion\nRegión Metropolitana de Santiago\n"
+            "Publicada\nrecibiendo cotizaciones\n4776-505-COT26\n"
+            "SERVICIO DE ARRIENDO, INSTALACION, CONFIGURACION, PUESTA EN MARCHA Y ADQUISICION DE SWITCH DE ACCESO DE ALTA CAPACIDAD PARA ISL CENTRO DE SALUD CAPREDENA SANTIAGO\n"
+            "Publicada el\n29/12/2026\n16:03\nFinaliza el\n31/12/2026\n13:30\n"
+            "Presupuesto estimado\n$ 6.900.000\nCAJA DE PREVISION DE LA DEFENSA NACIONAL\nRecibiendo cotizaciones")
+        with patch("radar.time.sleep"):
+            _,n,filas=leer_listado(p,"adquisicion",1,[])
+        self.assertEqual((n,filas[0][0],filas[0][4]),(17,'4776-505-COT26',6900000))
+        self.assertEqual(filas[0][3].strftime("%d/%m/%Y %H:%M"),"31/12/2026 13:30")
+
+    def test_vacio_y_error(self):
+        from radar import leer_listado,url
+        p=MagicMock()
+        p.url=url("adquisicion",1)
+        body=p.locator.return_value.inner_text
+        body.return_value="Región Metropolitana de Santiago\nExisten 0 resultados"
+        with patch("radar.time.sleep"):
+            self.assertEqual(leer_listado(p,"adquisicion",1,[])[1:],(0,[]))
+        body.return_value+="\nNo ha sido posible obtener el listado"
+        with self.assertRaises(ValueError):leer_listado(p,"adquisicion",1,[])
 
     def test_cantidades_ambiguas(self):
         filas = [['Características','Hervidor industrial'],

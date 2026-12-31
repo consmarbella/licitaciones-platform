@@ -1,6 +1,6 @@
 """Extracción local con evidencia. Ninguna línea equivale a una validación comercial."""
 import re, unicodedata, json
-import fitz,docx,openpyxl
+import pymupdf as fitz,docx,openpyxl
 from pathlib import Path
 def limpio(s):return ' '.join(str(s or '').split())
 def norm(s):return unicodedata.normalize('NFKD',limpio(s)).encode('ascii','ignore').decode().lower()

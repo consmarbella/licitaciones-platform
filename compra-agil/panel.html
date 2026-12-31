@@ -20,8 +20,8 @@
 <section><h2>Historial local</h2><div id="hist"></div></section>
 <script>
 const $=id=>document.getElementById(id)
-function links(div,id){
-for(const [file,label] of [['revision.html','Ver informe'],['activas_al_inicio.csv','CSV de activas'],['ruta.jsonl','Ruta']]){
+function links(div,id,diag){
+for(const [file,label] of [['revision.html','Ver informe'],['activas_al_inicio.csv','CSV de activas'],['ruta.jsonl','Ruta'],...(diag.includes(id)?[['diagnostico.txt','Diagnóstico']]:[])]){
 let a=document.createElement('a');a.href='/resultados/'+id+'/'+file;a.target='_blank';a.textContent=label;div.append(a)}}
 async function ver(){
 try{let d=await (await fetch('/estado')).json()
@@ -29,10 +29,10 @@ $('estado').textContent=d.estado;$('buscar').disabled=d.activo;$('opciones').dis
 $('detener').disabled=!(d.activo||d.programada);$('pausa').disabled=!d.activo;$('pausa').textContent=d.pausa?'Reanudar':'Pausar'
 $('aviso').textContent=(d.programada?'Repetición activa. Detener cancela las repeticiones. ':'')+(d.activo?'Pausa y detención se aplican al terminar el paso en curso.':'La primera búsqueda instala las dependencias. No se envían ofertas.')
 document.querySelectorAll('strong').forEach((x,i)=>x.textContent=d.metricas[i])
-$('enlace').replaceChildren();if(d.actual)links($('enlace'),d.actual)
+$('enlace').replaceChildren();if(d.actual)links($('enlace'),d.actual,d.diagnosticos)
 $('error').textContent=d.errores.join(' · ');$('log').textContent=d.log||'Sin actividad en esta sesión.';$('log').scrollTop=$('log').scrollHeight
 $('hist').replaceChildren();if(!d.historial.length)$('hist').textContent='Aún no hay búsquedas.'
-for(let id of d.historial){let div=document.createElement('div');div.textContent=id.replace(/(....)(..)(..)_(..)(..)(..).*/,'$3/$2/$1 · $4:$5:$6  ');links(div,id);$('hist').append(div)}
+for(let id of d.historial){let div=document.createElement('div');div.textContent=id.replace(/(....)(..)(..)_(..)(..)(..).*/,'$3/$2/$1 · $4:$5:$6  ');links(div,id,d.diagnosticos);$('hist').append(div)}
 }catch(e){$('estado').textContent='Sin conexión al panel. Abre Iniciar.cmd.'}}
 for(let id of ['buscar','pausa','detener'])$(id).onclick=async()=>{let cfg={};document.querySelectorAll('input').forEach(x=>cfg[x.id]=x.checked);$(id).disabled=true;try{let r=await fetch('/'+id,{method:'POST',headers:{'X-Panel':'@@KEY@@'},body:JSON.stringify(cfg)});if(!r.ok)alert('No se pudo ejecutar la acción. Comprueba la ventana del panel.')}finally{await ver()}}
 ver();setInterval(ver,2500)

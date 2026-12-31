@@ -22,7 +22,7 @@ def preparacion():
     if not py.is_file():
         print('Creando entorno local de Python…',flush=True)
         venv.create(env,with_pip=True)
-    if subprocess.call([str(py),'-c','import playwright,fitz,docx,openpyxl,tzdata'],stderr=subprocess.DEVNULL):
+    if subprocess.call([str(py),'-c','import playwright,pymupdf,docx,openpyxl,tzdata'],stderr=subprocess.DEVNULL):
         subprocess.check_call([str(py),'-m','pip','install','-r','requirements.txt'])
     chrome=any((Path(os.getenv(k,''))/'Google/Chrome/Application/chrome.exe').exists()
                for k in ['ProgramFiles','ProgramFiles(x86)','LOCALAPPDATA'])
@@ -86,7 +86,7 @@ def estado():
             texto='Deteniendo…' if (STATE/'detener').exists() else 'Pausa solicitada' if pausa else 'En búsqueda' if carpeta else notice
         return dict(estado=texto,activo=process is not None,pausa=pausa,actual=actual,metricas=metricas,
             errores=errores,log=leer(STATE/'actividad.log')[-1600:] if session else '',
-            historial=dirs,programada=bool(next_run))
+            historial=dirs,diagnosticos=[d for d in dirs if (OUT/d/"diagnostico.txt").is_file()],programada=bool(next_run))
 
 class Panel(BaseHTTPRequestHandler):
     def log_message(self,*args):pass

@@ -3,7 +3,7 @@ from proveedores import Motor,vista,extraer_lineas
 import csv, re, sys, math, time, webbrowser
 from pathlib import Path
 from datetime import datetime, timedelta
-from urllib.parse import urlencode
+from urllib.parse import urlencode,parse_qs,urlsplit
 from zoneinfo import ZoneInfo
 TZ=ZoneInfo('America/Santiago')
 def control():
@@ -24,8 +24,8 @@ def en_rango(presupuesto):
     return presupuesto is None or (presupuesto>=0 and (TODOS or presupuesto<=7000000))
 
 def extraer(texto):
-    for bloque in texto.split('Publicada recibiendo cotizaciones')[1:]:
-        m=re.search(r'([0-9]+-[0-9]+-COT[0-9]+)\s+(.+?)\s+Publicada el.*?Finaliza el\s+(\d+/\d+/\d{4})\s+(\d+:\d+)(.*)',bloque,re.S)
+    for bloque in re.split(r'(?=\b\d+-\d+-COT\d+\b)',texto.replace('\xa0',' '))[1:]:
+        m=re.search(r'([0-9]+-[0-9]+-COT[0-9]+)\s+(.+?)\s+Publicada\s+el.*?Finaliza\s+el\s*:?\s*(\d+/\d+/\d{4})\s+(\d+:\d+)(.*)',bloque,re.S)
         if not m: continue
         c,n,d,h,resto=m.groups()
         lineas=[x.strip() for x in resto.splitlines() if x.strip()]
@@ -56,7 +56,7 @@ def guardar(path,rows):
 import json, hashlib, html, traceback, shutil, zipfile, os
 from ruta import paso,resumen
 from playwright.sync_api import sync_playwright
-import fitz
+import pymupdf as fitz
 import docx
 import openpyxl
 
@@ -120,40 +120,123 @@ def analizar(p):
     escribir(p.with_suffix(p.suffix+'.txt'),'\n\n'.join(docs))
     return dict(archivo=p.name,bytes=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest(),alertas=a,fragmentos=claves)
 
+REGION='Región Metropolitana de Santiago'
+TOTAL=re.compile(r'\b(?:Existen?|Hay|Se encontraron?)\s+([\d.]+)\s+resultados?\b',re.I)
+
+def formulario(page,k):
+    page.goto(url(k,1).split('?')[0],wait_until='domcontentloaded',timeout=30000)
+    page.get_by_role('textbox').first.fill(k,timeout=15000)
+    page.get_by_role('button',name=re.compile('^Buscar$',re.I)).first.click(timeout=10000)
+    page.wait_for_url(lambda u: parse_qs(urlsplit(u).query).get('keywords')==[k],timeout=20000)
+    page.get_by_role('region').get_by_role('combobox').nth(1).click(timeout=20000)
+    page.get_by_role('option',name=REGION,exact=True).click(timeout=10000)
+    page.wait_for_url(lambda u: parse_qs(urlsplit(u).query).get('region')==['13'],timeout=15000)
+
+def leer_listado(page,k,p,red):
+    inicio=time.monotonic()
+    aviso=0
+    previo=None
+    motivo='Esperando respuesta del portal'
+    while time.monotonic()-inicio<65:
+        control()
+        texto=page.locator('body').inner_text(timeout=5000)
+        plano=' '.join(texto.split())
+        if re.search('No ha sido posible obtener el listado|Access denied|verifica que eres humano|Bad Gateway|Gateway Time-out',plano,re.I):
+            raise ValueError('El portal muestra un error o bloqueo. Ver diagnóstico')
+        m=TOTAL.search(plano)
+        n=int(m[1].replace('.','')) if m else None
+        ids=COD.findall(texto)
+        filtros=True
+        if isinstance(page.url,str):
+            q=parse_qs(urlsplit(page.url).query)
+            filtros=all(q.get(clave)==[valor] for clave,valor in
+                        [('region','13'),('keywords',k),('status','2'),('page_number',str(p))])
+        filas=list(extraer(texto))
+        if not filtros or REGION.casefold() not in plano.casefold():
+            motivo='Faltan filtros de búsqueda, estado, página o región'
+        elif not ids and (n==0 or (n is None and re.search('No se encontraron resultados',plano,re.I))):
+            if previo==0:return texto,0,[]
+            previo=0
+            motivo='Confirmando listado vacío'
+        elif n and filas and len(filas)==len(set(ids)) and len(filas)<=n:
+            firma=(n,tuple(ids))
+            if previo==firma:return texto,n,filas
+            previo=firma
+            motivo=f'Confirmando {len(filas)} fichas de {n}'
+        else:
+            previo=None
+            motivo=f'Total anunciado {n if n is not None else "pendiente"}, códigos {len(ids)}, fichas legibles {len(filas)}'
+        segundos=int(time.monotonic()-inicio)
+        if segundos>=aviso:
+            print(f'{segundos}s · {motivo}',*red[-1:],flush=True)
+            aviso=segundos+10
+        time.sleep(1)
+    raise ValueError(motivo+' después de 65 s')
+
+def diagnostico(page,carpeta,k,p,intento,exc,red):
+    nombre=f'{k}_{p}_{intento+1}.png'
+    try:page.screenshot(path=str(carpeta/nombre),timeout=4000)
+    except Exception:nombre='sin captura'
+    try:contenido=page.locator('body').inner_text(timeout=2500)
+    except Exception:contenido='No hay texto disponible'
+    with (carpeta/'diagnostico.txt').open('a',encoding='utf8') as f:
+        print(ahora(),k,'página',p,'intento',intento+1,nombre,file=f)
+        print(str(exc).splitlines()[0][:250],*red[-15:],contenido[:3000],sep='\n',file=f)
+
 def buscar(page,carpeta,errores):
+    red=[]
+    def respuesta(r):
+        if r.request.resource_type in ('document','xhr','fetch'):
+            red.append(f'HTTP {r.status} {urlsplit(r.url).hostname}')
+    def fallo(r):
+        if r.resource_type in ('document','xhr','fetch','script'):
+            red.append(f'{r.failure} {urlsplit(r.url).hostname}')
+    page.on('response',respuesta)
+    page.on('requestfailed',fallo)
+    try:return recorrer(page,carpeta,errores,red)
+    finally:
+        page.remove_listener('response',respuesta)
+        page.remove_listener('requestfailed',fallo)
+
+def recorrer(page,carpeta,errores,red):
     datos={}
-    for k in ['adquisición','adquisicion']:
+    for k in ['adquisicion','adquisición']:
         vistos=set(); p=1; paginas=1; total=None
         while p<=paginas:
             control()
             for intento in range(2):
-                print(k,p,'de',paginas,'intento',intento+1,flush=True)
+                manual=intento and p==1
+                red.clear()
+                print(k,'página',p,'de',paginas if total is not None else '?','· formulario' if manual else '· enlace directo',flush=True)
                 try:
-                    page.goto(url(k,p),wait_until='domcontentloaded',timeout=60000)
-                    page.get_by_text(re.compile('Publicada recibiendo cotizaciones|No ha sido posible obtener el listado|No se encontraron resultados',re.I)).first.wait_for(timeout=100000)
-                    texto=page.locator('body').inner_text()
+                    if manual:formulario(page,k)
+                    else:page.goto(url(k,p),wait_until='domcontentloaded',timeout=30000)
+                    texto,n,filas=leer_listado(page,k,p,red)
                     (carpeta/f'{k}_{p}_{intento}.txt').write_text(texto,encoding='utf8')
-                    if 'No ha sido posible obtener' in texto: raise ValueError('Portal sin listado')
-                    m=re.search(r'Existen\s+([\d.]+)\s+resultados',texto)
-                    if not m or 'Región Metropolitana de Santiago' not in texto: raise ValueError('Filtros o total sin confirmar')
-                    filas=list(extraer(texto))
-                    if not filas or len(filas)!=texto.count('Publicada recibiendo cotizaciones'):raise ValueError('Página incompleta')
                     if total is None:
-                        total=int(m[1].replace('.','')); paginas=math.ceil(total/len(filas))
-                        if total>10000: raise ValueError("Portal limita a 10.000 procesos")
+                        total=n
+                        if n==0:
+                            paso(carpeta,'pagina',consulta=k,pagina=p,total=0,codigos=[])
+                            print(k,'sin resultados en el portal',flush=True)
+                            break
+                        paginas=math.ceil(total/len(filas))
+                    if total>10000:raise ValueError("Portal limita a 10.000 procesos")
+                    if n!=total:raise ValueError("Cambió el total durante la búsqueda")
                     if all(r[0] in vistos for r in filas): raise ValueError('Página repetida')
                     for r in filas:
                         vistos.add(r[0]); datos[r[0]]=r
                     paso(carpeta,'pagina',consulta=k,pagina=p,url=url(k,p),total=total,codigos=[r[0] for r in filas])
                     print('Únicos en esta consulta',len(vistos),'de',total)
                     break
+                except InterruptedError:raise
                 except Exception as e:
-                    print(str(e)[:140])
+                    diagnostico(page,carpeta,k,p,intento,e,red)
+                    print(str(e)[:140],'· Ver Diagnóstico',flush=True)
                     if intento: errores.append(f'{k} página {p} sin verificar: {str(e)[:100]}')
-                    else: time.sleep(6)
+                    else: time.sleep(2)
             p+=1
             if total and total>10000: break
-        if len(vistos)!=total: errores.append(f'{k} recuperados {len(vistos)} de {total}')
+        if total is not None and len(vistos)!=total: errores.append(f'{k} recuperados {len(vistos)} de {total}')
     return datos
 
 def ficha(page,c,folder):
@@ -255,9 +338,7 @@ def ejecutar():
         with sync_playwright() as pw:
             try: b=pw.chromium.launch(channel='chrome',headless=not args.visible)
             except Exception:b=pw.chromium.launch(headless=not args.visible)
-            ctx=b.new_context(accept_downloads=True,service_workers='block',extra_http_headers={'Cache-Control':'no-cache'},locale='es-CL',timezone_id='America/Santiago')
-            # El enrutamiento desactiva la caché HTTP de Playwright. No se conserva el perfil.
-            ctx.route('**/*',lambda route:route.continue_())
+            ctx=b.new_context(accept_downloads=True,locale='es-CL',timezone_id='America/Santiago')
             page=ctx.new_page()
             paso(folder,'inicio',limite=args.max,region=13)
             datos=buscar(page,folder,errores)
