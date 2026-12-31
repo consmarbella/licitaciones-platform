@@ -1,4 +1,10 @@
-# Compra Ágil RM con Playwright
+# Panel local de Compra Ágil
+
+Extrae la carpeta completa y haz doble clic en **Iniciar.cmd** (Windows puede mostrar solo **Iniciar**). Necesitas Python 3.11 o posterior. Mantén la consola abierta. En http://127.0.0.1:8501 pulsa **Buscar adquisiciones**. La primera búsqueda prepara Playwright y el entorno virtual. Los indicadores distinguen el trabajo actual del historial local.
+
+El panel utiliza la biblioteca estándar de Python. El botón Detener también desactiva la repetición. Pausar y detener se aplican entre etapas, una descarga ya iniciada puede tardar en terminar. Para programar búsquedas marca la opción antes de iniciar y deja el servidor encendido. No se inician dos búsquedas simultáneas en el mismo panel. Las repeticiones terminan al cerrar el servidor.
+
+## Compra Ágil RM con Playwright
 
 El radar busca compras publicadas, descarga todos los anexos disponibles de cada ficha seleccionada y busca proveedores en Chile por producto. Usa Python local y un navegador. No necesita claves, LLM ni una API de búsqueda. No inicia sesión, no envía ofertas y no contacta proveedores.
 

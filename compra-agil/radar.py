@@ -6,6 +6,14 @@ from datetime import datetime, timedelta
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 TZ=ZoneInfo('America/Santiago')
+def control():
+    destino=os.environ.get("RADAR_PANEL_DIR")
+    if destino:
+        while (Path(destino)/"pausa").exists():
+            if (Path(destino)/"detener").exists(): raise InterruptedError("Detenida por el usuario")
+            time.sleep(.4)
+        if (Path(destino)/"detener").exists(): raise InterruptedError("Detenida por el usuario")
+
 def ahora(): return datetime.now(TZ)
 TODOS=False
 def url(k,p):
@@ -117,6 +125,7 @@ def buscar(page,carpeta,errores):
     for k in ['adquisición','adquisicion']:
         vistos=set(); p=1; paginas=1; total=None
         while p<=paginas:
+            control()
             for intento in range(2):
                 print(k,p,'de',paginas,'intento',intento+1,flush=True)
                 try:
@@ -169,6 +178,7 @@ def ficha(page,c,folder):
     if page.locator('a').filter(has_text=re.compile(r'\.(pdf|docx?|xlsx?|zip|rar|png|jpg)\s*$',re.I)).count()>links.count():
         alerts.append('Hay enlaces de archivo fuera de la sección. Revisar ficha manualmente')
     for i in range(links.count()):
+        control()
         link=links.nth(i)
         nombre=link.inner_text().strip()
         for n in range(2):
@@ -234,7 +244,10 @@ def ejecutar():
     global TODOS
     TODOS=args.todo_presupuesto
     folder=BASE/'resultados'/ahora().strftime('%Y%m%d_%H%M%S_%f')
-    folder.mkdir(parents=True);print(folder,flush=True)
+    folder.mkdir(parents=True)
+    if os.environ.get('RADAR_PANEL_DIR'):
+        escribir(Path(os.environ['RADAR_PANEL_DIR'])/'directorio.txt',folder.name)
+    print(folder,flush=True)
     errores=[]; informe={}; filas=[]
     estado='interrumpida'
     salida(folder,filas,informe,['En curso'])
@@ -261,11 +274,13 @@ def ejecutar():
             if not filas:errores.append('Sin resultados verificables. Revisar estado del portal.')
             salida(folder,filas,informe,errores)
             for i,(c,n,o,d,monto) in enumerate(filas,1):
+                control()
                 print(f'{i}/{len(filas)} {c} {n[:70]}',flush=True)
                 if d<=ahora():informe[c]={'alertas':['Vencida al iniciar ficha']}
                 else:
                     p=ctx.new_page()
                     try: informe[c]=ficha(p,c,folder/c)
+                    except InterruptedError:raise
                     except Exception as ex:
                         informe[c]={'alertas':[str(ex)[:250]]}
                         try:p.screenshot(path=str(folder/c/'error.png'))
@@ -293,6 +308,7 @@ def ejecutar():
                         paso(folder,'revisar_servicio',codigo=c)
                         continue
                     for linea in item.get('lineas',[]):
+                        control()
                         print('Proveedores',c,linea['producto'][:70],flush=True)
                         try:motor.cotizar(linea,d)
                         except Exception as e:linea.setdefault('errores',[]).append(str(e)[:160])
@@ -309,6 +325,6 @@ def ejecutar():
         paso(folder,'fin',estado=estado)
         print(resumen(folder,filas,informe,errores,estado))
         print('Revisión:',folder/'revision.html')
-        if os.name=='nt':os.startfile(str(folder/'revision.html'))
+        if os.name=='nt' and not os.environ.get('RADAR_PANEL_DIR'):os.startfile(str(folder/'revision.html'))
     return 1 if estado in ("parcial","interrumpida") or errores or any(v.get('alertas') or any(x.get('errores') or not x.get('ofertas') for x in v.get('lineas',[])) or any(a['alertas'] for a in v.get('archivos',[])) for v in informe.values()) else 0
 if __name__=='__main__':sys.exit(ejecutar())
